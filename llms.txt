@@ -10,14 +10,14 @@ Every page is plain semantic HTML with schema.org JSON-LD in the head. The `.pro
 
 - [AutoPallet Robotics](https://kilanrou.com/#experience): Founding Engineer (ongoing), San Francisco, CA. YC-backed warehouse automation; mechanical design and mechatronic prototyping.
 - [Munchkin Robotics (Munchkin LLC)](https://kilanrou.com/projects/munchkin.html): Co-founder and CEO (ongoing), Boston, MA. Registered LLC with Olin SAG and SEED grant funding and two investors. Robotic assistive feeding device: 4-DOF arm, real-time face tracking, automatic utensil changer. Co-founded with Dhvan Shah; Olin SAG and SEED grants; two investors; interviewed with Y Combinator.
-- [Kia (Hyundai Motor Group)](https://kilanrou.com/experience/kia.html): Engineering Intern, Summer 2025, Žilina, Slovakia. Led an automated robotic wheel-loading cell; PLC, robotic arm, Keyence vision and safety work across Press, Body, Paint, Assembly and Engine departments.
+- [Kia (Hyundai Motor Group)](https://kilanrou.com/experience/kia.html): Mechanical Engineering Intern, Summer 2025, Žilina, Slovakia. Led an automated robotic wheel-loading cell; PLC, robotic arm, Keyence vision and safety work across Press, Body, Paint, Assembly and Engine departments.
 - [AT Dev Inc](https://kilanrou.com/experience/at-dev.html): Robotics Engineering Intern, Summer 2022, Los Angeles, CA. Assistive technology; leg brace with a novel fastening system, CNC and lathe work, FDA compliance.
 - [Astara](https://kilanrou.com/experience/astara.html): Data & Computer Science Intern, Summer 2023, Madrid, Spain. Python automation and scraping; 90%+ reduction in weekly reporting time.
 
 ## Project teams
 
 - [HydroFleet, Farm Robotics Challenge](https://kilanrou.com/experience/farm-robotics.html): Autonomous soil-moisture-mapping drone swarm with MIT. Designed the auger soil-sampling module. Excellence in Drone Applications award; utility patent filed 2026.
-- [FIRST Robotics Competition, Team 1391](https://kilanrou.com/experience/frc.html): Team Captain, Lead Builder and Operator, 2022–2024. Three World Championship appearances, top 3% globally.
+- [FIRST Robotics Competition, Team 1391](https://kilanrou.com/experience/frc.html): Team Captain, Lead Builder and Operator, 2021–2024. Three World Championship appearances, top 3% globally.
 - [Baja SAE](https://kilanrou.com/experience/baja.html): Chassis Lead. Frame design, ANSYS FEA, welding jigs, BOM management.
 
 ## Projects
