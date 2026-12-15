@@ -63,31 +63,71 @@
             });
     };
 
-    /* Media is fetched and decrypted only as it nears the viewport, at most
-       four files at a time so what is on screen comes first. Images carry a
-       small (data-enc) and, when it differs, a large (data-enc-lg) file; the
-       large one is used when the image is shown wide, and for the lightbox.
-       Videos show their small poster early and fetch the clip when close. */
-    var queue = [], active = 0, MAX_ACTIVE = 4;
-    var pump = function () {
-        while (active < MAX_ACTIVE && queue.length) {
-            var job = queue.shift();
-            active++;
-            job().then(done, done);
-        }
+    /* Media loading. Right after unlock every image (and every video poster)
+       is fetched and decrypted in the background, in page order, so the page
+       is ready before the reader scrolls to it. Anything that comes near the
+       viewport jumps to the front of its queue. Videos have their own lane
+       (two at a time) and start in the background only once the images are
+       done, unless they come close first, so a long clip never holds up the
+       pictures. A failed download is retried before it is given up on.
+       Images carry a small (data-enc) and, when it differs, a large
+       (data-enc-lg) file; the large one is used when the image is shown wide,
+       and for the lightbox. */
+    var lanes = {
+        img: { queue: [], active: 0, max: 6 },
+        vid: { queue: [], active: 0, max: 2 }
     };
-    var done = function () { active--; pump(); };
-    var enqueue = function (job, urgent) {
-        return new Promise(function (resolve, reject) {
-            var run = function () { return job().then(resolve, reject); };
-            if (urgent) queue.unshift(run); else queue.push(run);
-            pump();
+    var bgVideos = [];
+    var conn = navigator.connection || {};
+    var lightData = conn.saveData || /(^|-)2g|3g/.test(conn.effectiveType || '');
+
+    var flushVideos = function () {
+        var l = lanes.img;
+        if (l.active || l.queue.length) return;
+        while (bgVideos.length) bgVideos.shift()();
+    };
+    var pump = function (name) {
+        var l = lanes[name];
+        while (l.active < l.max && l.queue.length) {
+            var job = l.queue.shift();
+            l.active++;
+            job.state = 'running';
+            job.run().then(finish, finish);
+        }
+        function finish() { l.active--; pump(name); if (name === 'img') flushVideos(); }
+    };
+    /* one job per element and kind; asking again with urgent moves a queued job to the front */
+    var schedule = function (name, el, kind, fn, urgent) {
+        var l = lanes[name];
+        var jobs = el.__lockJobs || (el.__lockJobs = {});
+        var job = jobs[kind];
+        if (job) {
+            if (urgent && job.state === 'queued') {
+                var i = l.queue.indexOf(job);
+                if (i > 0) { l.queue.splice(i, 1); l.queue.unshift(job); }
+            }
+            return job.promise;
+        }
+        job = jobs[kind] = { state: 'queued' };
+        job.promise = new Promise(function (resolve, reject) {
+            job.run = function () { return fn().then(resolve, reject); };
         });
+        if (urgent) l.queue.unshift(job); else l.queue.push(job);
+        pump(name);
+        return job.promise;
     };
 
-    var blobUrl = function (key, url, type) {
+    var fetchBuf = function (url, tries) {
         return fetch(url)
             .then(function (r) { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+            .catch(function (e) {
+                if (!tries) throw e;
+                return new Promise(function (res) { setTimeout(res, 700); })
+                    .then(function () { return fetchBuf(url, tries - 1); });
+            });
+    };
+    var blobUrl = function (key, url, type) {
+        return fetchBuf(url, 2)
             .then(function (buf) {
                 return crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12) }, key, new Uint8Array(buf, 12));
             })
@@ -99,13 +139,16 @@
         return w * Math.min(window.devicePixelRatio || 1, 2) > 760;
     };
 
-    var loadImage = function (key, el) {
-        var lg = el.getAttribute('data-enc-lg');
-        var url = lg && wantsLarge(el) ? lg : el.getAttribute('data-enc');
-        if (url === lg) el.removeAttribute('data-enc-lg');
-        return enqueue(function () {
-            return blobUrl(key, url, el.getAttribute('data-type')).then(function (src) { el.src = src; });
-        }).catch(function () { el.classList.add('is-loaded'); });
+    var loadImage = function (key, el, urgent) {
+        return schedule('img', el, 'img', function () {
+            var lg = el.getAttribute('data-enc-lg');
+            var url = lg && wantsLarge(el) ? lg : el.getAttribute('data-enc');
+            if (url === lg) el.removeAttribute('data-enc-lg');
+            return blobUrl(key, url, el.getAttribute('data-type')).then(function (src) {
+                el.loading = 'eager';   /* it is already in memory: show it as soon as it scrolls in */
+                el.src = src;
+            });
+        }, urgent).catch(function () { el.classList.add('is-loaded'); });
     };
 
     /* lightbox: swap in the large file once it is decrypted */
@@ -114,27 +157,27 @@
         if (!lg) return;
         el.removeAttribute('data-enc-lg');
         var small = el.src;
-        enqueue(function () { return blobUrl(key, lg, el.getAttribute('data-type')); }, true).then(function (src) {
+        schedule('img', el, 'lg', function () { return blobUrl(key, lg, el.getAttribute('data-type')); }, true).then(function (src) {
             el.src = src;
             var open = document.querySelector('.lightbox.is-open img');
             if (open && open.src === small) open.src = src;
         }, function () {});
     };
 
-    var loadPoster = function (key, el) {
+    var loadPoster = function (key, el, urgent) {
         var p = el.getAttribute('data-poster-enc');
         if (!p) return;
-        enqueue(function () {
+        schedule('img', el, 'poster', function () {
             return blobUrl(key, p, 'image/webp').then(function (src) { if (!el.src) el.poster = src; });
-        }).catch(function () {});
+        }, urgent).catch(function () {});
     };
 
-    var loadVideo = function (key, el) {
-        return enqueue(function () {
+    var loadVideo = function (key, el, urgent) {
+        return schedule('vid', el, 'vid', function () {
             return blobUrl(key, el.getAttribute('data-enc'), el.getAttribute('data-type')).then(function (src) {
                 var r = el.getBoundingClientRect();
                 var inView = r.bottom > 0 && r.top < window.innerHeight;
-                /* loaded just before it scrolls in: let script.js start it once it is on screen,
+                /* loaded before it scrolls in: let script.js start it once it is on screen,
                    so a long video does not begin out of sight */
                 if (el.hasAttribute('autoplay') && !inView && mainLoaded) el.autoplay = false;
                 el.src = src;
@@ -145,7 +188,7 @@
                     }
                 }
             });
-        }).catch(function () {});
+        }, urgent).catch(function () {});
     };
 
     var decryptMedia = function (key, scope) {
@@ -155,24 +198,27 @@
             el.addEventListener('click', function () { upgradeImage(key, el); });
             el.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') upgradeImage(key, el); });
         });
-        if (!('IntersectionObserver' in window)) {
-            imgs.forEach(function (el) { loadImage(key, el); });
-            vids.forEach(function (el) { loadVideo(key, el); });
-            return;
+        /* near the viewport: to the front of the queue */
+        if ('IntersectionObserver' in window) {
+            var watch = function (els, margin, fn) {
+                var io = new IntersectionObserver(function (entries) {
+                    entries.forEach(function (e) {
+                        if (!e.isIntersecting) return;
+                        io.unobserve(e.target);
+                        fn(key, e.target, true);
+                    });
+                }, { rootMargin: margin });
+                els.forEach(function (el) { io.observe(el); });
+            };
+            watch(imgs, '1500px 0px', loadImage);
+            watch(vids, '1500px 0px', loadPoster);
+            watch(vids, '1000px 0px', loadVideo);
         }
-        var watch = function (els, margin, fn) {
-            var io = new IntersectionObserver(function (entries) {
-                entries.forEach(function (e) {
-                    if (!e.isIntersecting) return;
-                    io.unobserve(e.target);
-                    fn(key, e.target);
-                });
-            }, { rootMargin: margin });
-            els.forEach(function (el) { io.observe(el); });
-        };
-        watch(imgs, '900px 0px', loadImage);
-        watch(vids, '1200px 0px', loadPoster);
-        watch(vids, '300px 0px', loadVideo);
+        /* everything else in the background, in page order */
+        imgs.forEach(function (el) { loadImage(key, el, false); });
+        vids.forEach(function (el) { loadPoster(key, el, false); });
+        if (!lightData) vids.forEach(function (el) { bgVideos.push(function () { loadVideo(key, el, false); }); });
+        setTimeout(flushVideos, 0);
     };
 
     var reveal = function (key, html) {
