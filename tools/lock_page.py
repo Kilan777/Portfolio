@@ -28,6 +28,8 @@ removed from the output:
     data-crop="x0,y0,x1,y1"   crop, as fractions of the (upright) frame
     data-trim="start-end"     videos: seconds to keep
     data-speed="4"            videos: play this many times faster
+    data-long="1920"          videos: long side in px (default 960) and a finer
+                              encode, for full-length videos with controls
 
 Crypto: AES-256-GCM, key = PBKDF2-SHA256(password, salt, 600k). lock.js
 decrypts in the browser. The salt lives in private/.lock-<page>.json so the
@@ -132,7 +134,7 @@ def convert_image(src, crop, rotate):
     return out
 
 
-def convert_video(src, crop, trim, speed, rotate):
+def convert_video(src, crop, trim, speed, rotate, long_side=None):
     """-> {'video': (bytes, w, h), 'poster': (bytes, w, h)}"""
     ffmpeg = shutil.which('ffmpeg') or die('ffmpeg is needed for videos')
     pre = []
@@ -144,19 +146,20 @@ def convert_video(src, crop, trim, speed, rotate):
         vf.append('crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f' % (crop[2] - crop[0], crop[3] - crop[1], crop[0], crop[1]))
     if speed and float(speed) != 1:
         vf.append('setpts=PTS/%s' % float(speed))
-    L = VIDEO_LONG
+    L = int(long_side) if long_side else VIDEO_LONG
+    crf = '24' if long_side else '28'
     vf += ["scale='if(gt(iw,ih),min(%d,iw),-2)':'if(gt(iw,ih),-2,min(%d,ih))'" % (L, L), 'fps=30']
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, 'v.mp4')
         subprocess.run([ffmpeg, '-loglevel', 'error', '-y'] + pre + ['-i', src, '-vf', ','.join(vf), '-an',
-                        '-c:v', 'libx264', '-preset', 'slow', '-crf', '28', '-profile:v', 'high',
+                        '-c:v', 'libx264', '-preset', 'slow', '-crf', crf, '-profile:v', 'high',
                         '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], check=True)
         png = os.path.join(tmp, 'p.png')
         subprocess.run([ffmpeg, '-loglevel', 'error', '-y', '-i', out, '-frames:v', '1', png], check=True)
         poster = Image.open(png).convert('RGB')
         w, h = poster.size
         with open(out, 'rb') as f:
-            return {'video': (f.read(), w, h), 'poster': webp(poster, POSTER_W, 60)}
+            return {'video': (f.read(), w, h), 'poster': webp(poster, 1280 if long_side else POSTER_W, 60)}
 
 
 def set_attr(tag, name, value):
@@ -243,9 +246,10 @@ def main():
             die('missing media file: %s (from %s)' % (ref, src_path))
         return ref, path
 
-    def digest_of(path, crop, trim, speed, rotate):
+    def digest_of(path, crop, trim, speed, rotate, long_side=None):
         h256 = hashlib.sha256(PIPELINE + ('|%s|%s|%s|' % (crop, trim, speed)).encode()
-                              + (b'rot%d|' % rotate if rotate else b''))
+                              + (b'rot%d|' % rotate if rotate else b'')
+                              + (('long%s|' % long_side).encode() if long_side else b''))
         with open(path, 'rb') as f:
             for block in iter(lambda: f.read(1 << 20), b''):
                 h256.update(block)
@@ -263,11 +267,14 @@ def main():
             die('unsupported media type: ' + ref)
         crop, trim, speed = get_attr(tag, 'data-crop'), get_attr(tag, 'data-trim'), get_attr(tag, 'data-speed')
         rotate = parse_rotate(get_attr(tag, 'data-rotate'))
-        digest = digest_of(path, crop, trim, speed, rotate)
+        long_side = get_attr(tag, 'data-long') if is_video else None
+        if long_side and not long_side.isdigit():
+            die('data-long must be a number of pixels: ' + ref)
+        digest = digest_of(path, crop, trim, speed, rotate, long_side)
         entry = media.get(digest)
         if not entry or 'files' not in entry or not all(
                 os.path.exists(os.path.join(enc_dir, n)) for n in entry['files'].values()):
-            parts = (convert_video(path, parse_crop(crop), trim, speed, rotate) if is_video
+            parts = (convert_video(path, parse_crop(crop), trim, speed, rotate, long_side) if is_video
                      else convert_image(path, parse_crop(crop), rotate))
             files = {}
             for part, (data, w, h) in parts.items():
@@ -283,7 +290,7 @@ def main():
             media[digest] = entry
         files = entry['files']
         used.update(files.values())
-        for a in ('src', 'data-crop', 'data-trim', 'data-speed', 'data-rotate'):
+        for a in ('src', 'data-crop', 'data-trim', 'data-speed', 'data-rotate', 'data-long'):
             tag = drop_attr(tag, a)
         if is_video:
             tag = set_attr(tag, 'data-enc', enc_rel + '/' + files['video'])
