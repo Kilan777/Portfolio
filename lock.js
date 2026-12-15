@@ -132,10 +132,14 @@
     var loadVideo = function (key, el) {
         return enqueue(function () {
             return blobUrl(key, el.getAttribute('data-enc'), el.getAttribute('data-type')).then(function (src) {
+                var r = el.getBoundingClientRect();
+                var inView = r.bottom > 0 && r.top < window.innerHeight;
+                /* loaded just before it scrolls in: let script.js start it once it is on screen,
+                   so a long video does not begin out of sight */
+                if (el.hasAttribute('autoplay') && !inView && mainLoaded) el.autoplay = false;
                 el.src = src;
-                if (el.hasAttribute('autoplay')) {
-                    var r = el.getBoundingClientRect();
-                    if (r.bottom > 0 && r.top < window.innerHeight) {
+                if (el.autoplay) {
+                    if (inView) {
                         var p = el.play();
                         if (p && p.catch) p.catch(function () {});
                     }
